@@ -1,0 +1,15 @@
+/.venv/
+/.agents/
+/.aws/
+/.codex/
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.env
+.env.*
+*.db
+*.sqlite
+*.sqlite3
+
+/resultados/
+/prompt.md
