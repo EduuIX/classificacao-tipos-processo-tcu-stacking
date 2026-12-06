@@ -25,6 +25,9 @@ Use Bash e Python 3 com suporte a `venv`. Para o modo padrão, use Linux com GPU
 # CPU com scikit-learn
 ./run.sh --dispositivo cpu
 
+# Cria o ambiente e instala as dependências com uv em vez de venv/pip
+./run.sh --uv
+
 # Banco SQLite já baixado
 ./run.sh --banco /caminho/acordaos.db
 
