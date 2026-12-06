@@ -229,6 +229,7 @@ def avaliar(modelo, treino, teste, nome, saida):
     relatorio = classification_report(
         real, previsto, labels=classes, output_dict=True, zero_division=0
     )
+    assert isinstance(relatorio, dict)
     pd.DataFrame(relatorio).T.to_csv(saida / f"classes_{nome}.csv")
 
     figura, eixo = plt.subplots(figsize=(10, 8), layout="constrained")
@@ -242,7 +243,7 @@ def avaliar(modelo, treino, teste, nome, saida):
 
     # Cada coluna é avaliada como um problema binário um-contra-os-demais.
     auc_macro = np.mean([
-        roc_auc_score(real.eq(classe), probabilidades[:, i])
+        float(roc_auc_score(real.eq(classe), probabilidades[:, i]))
         for i, classe in enumerate(classes)
     ])
     falsos_positivos = np.linspace(0, 1, 1001)
@@ -370,10 +371,11 @@ def main():
         "teste": teste["tipo_processo"].value_counts(),
     }).sort_values("treino", ascending=False)
     distribuicao.to_csv(args.saida / "distribuicao.csv")
-    eixo = distribuicao.iloc[::-1].plot.barh(stacked=True, figsize=(9, 5))
+    figura, eixo = plt.subplots(figsize=(9, 5))
+    distribuicao.iloc[::-1].plot.barh(stacked=True, ax=eixo)
     eixo.set(xlabel="Número de votos", ylabel="Tipo de processo")
-    eixo.figure.savefig(args.saida / "distribuicao.png", dpi=150, bbox_inches="tight")
-    plt.close(eixo.figure)
+    figura.savefig(args.saida / "distribuicao.png", dpi=150, bbox_inches="tight")
+    plt.close(figura)
 
     resultados = {}
     curvas = {}
