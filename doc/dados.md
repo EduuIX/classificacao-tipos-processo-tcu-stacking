@@ -35,15 +35,17 @@ A distribuição é concentrada em *tomada de contas*, com 4.328 votos de teste,
 
 Os classificadores recebem vetores numéricos de TF-IDF. O peso de cada termo considera sua frequência no voto e sua raridade no corpus de ajuste. Cada especialista usa seu próprio vocabulário.
 
-| Especialista | Unidades do vocabulário | Limite |
-| --- | --- | ---: |
-| MLP | Palavras individuais | 1.000 |
-| Complement Naive Bayes | Palavras e pares consecutivos de palavras | 20.000 |
-| Regressão logística de caracteres | Sequências de 3 a 5 caracteres dentro dos limites de palavras | 20.000 |
+| Especialista | Unidades do vocabulário | Limite (ajustada) | Limite (original) |
+| --- | --- | ---: | ---: |
+| MLP | Palavras individuais | 1.000 | 1.000 |
+| Complement Naive Bayes | Palavras e pares consecutivos de palavras | 50.000 | 20.000 |
+| Regressão logística de caracteres | Sequências de 3 a 5 caracteres dentro dos limites de palavras | 20.000 | 20.000 |
+
+A vetorização ajustada, usada por padrão, foi escolhida pelo [busca_tfidf.py](../busca_tfidf.py) e difere da original em três pontos. Os três especialistas usam `sublinear_tf=True`, que substitui a contagem de cada termo no voto por 1 + log(contagem). No Naive Bayes, os termos precisam aparecer em pelo menos 5 votos (`min_df=5`), e as stopwords do NLTK em português, acrescidas dos termos extras do `ml.ipynb`, são removidas. A vetorização original continua disponível com `--vetorizacao original`. [Resultados da busca](../README.md#vetorização-ajustada)
 
 Na validação cruzada do stacking, cada vetorizador aprende o vocabulário e os pesos de TF-IDF apenas nas duas partições usadas para ajustar o especialista naquela rodada. Para a avaliação final, cada pipeline aprende esses parâmetros no treino completo e aplica a mesma transformação aos votos de teste. [Fluxo do stacking](nossa_abordagem.md)
 
-Na GPU, o cuML conta os termos em lotes para limitar o uso de memória durante a criação de n-gramas. As frequências dos lotes são somadas para selecionar um único vocabulário no conjunto usado para ajuste. Com esse vocabulário fixo, o programa estima os pesos de TF-IDF sobre o mesmo conjunto. Votos de validação e teste passam apenas pela transformação.
+Na GPU, o cuML conta os termos em lotes para limitar o uso de memória durante a criação de n-gramas. As frequências dos lotes e o número de votos em que cada termo aparece são somados para selecionar um único vocabulário no conjunto usado para ajuste. Por isso, `min_df` e `max_df` são aplicados sobre todos os votos de ajuste, e não sobre cada lote. Com esse vocabulário fixo, o programa estima os pesos de TF-IDF sobre o mesmo conjunto. Votos de validação e teste passam apenas pela transformação.
 
 ## Limitações do recorte
 

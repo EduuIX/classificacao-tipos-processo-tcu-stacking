@@ -1,12 +1,13 @@
 """Classificação de tipos de processo do TCU por stacking."""
 
 import argparse
+import json
 import re
 import sqlite3
 import warnings
 from contextlib import closing
 from datetime import datetime
-from functools import partial
+from functools import cache, partial
 from pathlib import Path
 from time import perf_counter
 from zoneinfo import ZoneInfo
@@ -134,37 +135,66 @@ def carregar_dados(banco, top_classes):
     return dados
 
 
-def criar_mlp():
-    return make_pipeline(
-        TfidfVectorizer(max_features=1000, dtype=np.float32),
-        MLPClassifier(hidden_layer_sizes=(128,), max_iter=MAX_ITER_MLP, random_state=SEMENTE),
-    )
-
-
-def criar_naive_bayes():
-    return make_pipeline(
-        TfidfVectorizer(ngram_range=(1, 2), max_features=20_000, dtype=np.float32),
-        ComplementNB(),
-    )
-
-
-def criar_regressao_caracteres():
-    return make_pipeline(
-        TfidfVectorizer(
-            analyzer="char_wb", ngram_range=(3, 5), max_features=20_000, dtype=np.float32
-        ),
-        LogisticRegression(max_iter=500, random_state=SEMENTE),
-    )
-
-
-FABRICAS_BASELINES = {
-    "mlp": criar_mlp,
-    "naive_bayes": criar_naive_bayes,
-    "regressao_caracteres": criar_regressao_caracteres,
+# Palavras que o ml.ipynb acrescenta às stopwords do NLTK em português.
+STOPWORDS_EXTRAS_NOTEBOOK = [
+    "art", "tcu", "conselheiro", "acórdão", "tribunal", "contas", "união", "ministro",
+    "relator", "representante", "ministério", "público", "secretaria", "processo",
+    "senhor", "senhora", "voto", "seguinte",
+]
+ESPECIALISTAS = ("mlp", "naive_bayes", "regressao_caracteres")
+# "ajustada" é a melhor configuração encontrada pelo busca_tfidf.py na validação.
+VETORIZACOES = {
+    "ajustada": {
+        "mlp": {"max_features": 1000, "sublinear_tf": True},
+        "naive_bayes": {"ngram_range": (1, 2), "max_features": 50_000, "min_df": 5,
+                        "sublinear_tf": True, "stop_words": "nltk_notebook"},
+        "regressao_caracteres": {"analyzer": "char_wb", "ngram_range": (3, 5),
+                                 "max_features": 20_000, "sublinear_tf": True},
+    },
+    "original": {
+        "mlp": {"max_features": 1000},
+        "naive_bayes": {"ngram_range": (1, 2), "max_features": 20_000},
+        "regressao_caracteres": {"analyzer": "char_wb", "ngram_range": (3, 5),
+                                 "max_features": 20_000},
+    },
 }
 
 
-def criar_ensemble(baselines=FABRICAS_BASELINES, criar_final=None):
+@cache
+def carregar_stopwords(nome):
+    """Devolve a lista de stopwords pelo nome: None, "nltk" ou "nltk_notebook"."""
+    if nome is None:
+        return None
+    import nltk
+
+    try:
+        base = nltk.corpus.stopwords.words("portuguese")
+    except LookupError:
+        nltk.download("stopwords", quiet=True)
+        base = nltk.corpus.stopwords.words("portuguese")
+    extras = STOPWORDS_EXTRAS_NOTEBOOK if nome == "nltk_notebook" else []
+    return sorted(set(base) | set(extras))
+
+
+def opcoes_vetorizacao(vetorizacao, especialista):
+    opcoes = dict(VETORIZACOES[vetorizacao][especialista])
+    opcoes["stop_words"] = carregar_stopwords(opcoes.get("stop_words"))
+    return opcoes
+
+
+def criar_especialista(especialista, vetorizacao):
+    vetorizador = TfidfVectorizer(dtype=np.float32, **opcoes_vetorizacao(vetorizacao, especialista))
+    if especialista == "mlp":
+        classificador = MLPClassifier(hidden_layer_sizes=(128,), max_iter=MAX_ITER_MLP,
+                                      random_state=SEMENTE)
+    elif especialista == "naive_bayes":
+        classificador = ComplementNB()
+    else:
+        classificador = LogisticRegression(max_iter=500, random_state=SEMENTE)
+    return make_pipeline(vetorizador, classificador)
+
+
+def criar_ensemble(baselines, criar_final=None):
     return StackingClassifier(
         estimators=[(nome, criar()) for nome, criar in baselines.items()],
         final_estimator=(criar_final() if criar_final else
@@ -174,19 +204,21 @@ def criar_ensemble(baselines=FABRICAS_BASELINES, criar_final=None):
     )
 
 
-def configurar_gpu():
+def configurar_cpu(vetorizacao):
+    baselines = {e: partial(criar_especialista, e, vetorizacao) for e in ESPECIALISTAS}
+    return {**baselines, "stacking": partial(criar_ensemble, baselines)}, "CPU"
+
+
+def configurar_gpu(vetorizacao):
     from modelos_gpu import ClassificadorGPU, verificar_gpu
 
     nome_gpu = verificar_gpu()
+    algoritmos = {"mlp": "mlp", "naive_bayes": "naive_bayes",
+                  "regressao_caracteres": "logistica"}
     baselines = {
-        "mlp": partial(ClassificadorGPU, "mlp", {"max_features": 1000},
-                       max_iter=MAX_ITER_MLP, random_state=SEMENTE),
-        "naive_bayes": partial(ClassificadorGPU, "naive_bayes",
-                               {"ngram_range": (1, 2), "max_features": 20_000}),
-        "regressao_caracteres": partial(
-            ClassificadorGPU, "logistica",
-            {"analyzer": "char_wb", "ngram_range": (3, 5), "max_features": 20_000},
-        ),
+        e: partial(ClassificadorGPU, algoritmos[e], opcoes_vetorizacao(vetorizacao, e),
+                   **({"max_iter": MAX_ITER_MLP} if e == "mlp" else {}), random_state=SEMENTE)
+        for e in ESPECIALISTAS
     }
     ensemble = partial(criar_ensemble, baselines, partial(ClassificadorGPU, "logistica"))
     return {**baselines, "stacking": ensemble}, nome_gpu
@@ -274,7 +306,7 @@ def plotar_metricas(tabela, saida):
     eixo.figure.savefig(saida / "metricas_comparativas.png", dpi=150, bbox_inches="tight")
     plt.close(eixo.figure)
 
-    baselines = list(FABRICAS_BASELINES)
+    baselines = list(ESPECIALISTAS)
     diferencas = tabela.loc[[f"diferenca_stacking_{nome}" for nome in baselines]].T.mul(100)
     diferencas.columns = [ROTULOS_MODELOS[nome] for nome in baselines]
     diferencas = diferencas.rename(index=ROTULOS_METRICAS).iloc[::-1]
@@ -317,6 +349,11 @@ def main():
     parser.add_argument("--dispositivo", choices=("gpu", "cpu"), default="gpu",
                         help="Dispositivo de treinamento (padrão: gpu).")
     parser.add_argument(
+        "--vetorizacao", choices=tuple(VETORIZACOES), default="ajustada",
+        help="Configuração do TF-IDF dos especialistas: a ajustada pelo busca_tfidf.py "
+             "(padrão) ou a original do trabalho.",
+    )
+    parser.add_argument(
         "--saida", type=Path,
         help="Diretório novo para as métricas e gráficos. Padrão: resultados/<data_e_hora>.",
     )
@@ -332,7 +369,7 @@ def main():
     origem = str(args.banco) if args.banco else "Acórdãos TCU via KaggleHub"
     if args.dispositivo == "gpu":
         try:
-            fabricas_modelos, nome_dispositivo = configurar_gpu()
+            fabricas_modelos, nome_dispositivo = configurar_gpu(args.vetorizacao)
         except (ImportError, OSError) as erro:
             parser.error(f"Falha ao carregar as bibliotecas CUDA: {erro}. "
                          "Confira a instalação ou selecione --dispositivo cpu.")
@@ -340,9 +377,9 @@ def main():
             parser.error(f"GPU indisponível: {erro}. Confira o acesso ao driver NVIDIA "
                          "ou selecione --dispositivo cpu.")
     else:
-        fabricas_modelos = {**FABRICAS_BASELINES, "stacking": criar_ensemble}
-        nome_dispositivo = "CPU"
-    print(f"Dispositivo de treinamento: {nome_dispositivo}.", flush=True)
+        fabricas_modelos, nome_dispositivo = configurar_cpu(args.vetorizacao)
+    print(f"Dispositivo de treinamento: {nome_dispositivo}. "
+          f"Vetorização: {args.vetorizacao}.", flush=True)
     total_etapas = len(fabricas_modelos) + 2
     print(f"[1/{total_etapas}] Carregando e preparando os dados ({origem})...", flush=True)
     try:
@@ -364,6 +401,10 @@ def main():
     (args.saida / "dispositivo.txt").write_text(
         f"{args.dispositivo}: {nome_dispositivo}\n", encoding="utf-8"
     )
+    (args.saida / "vetorizacao.json").write_text(json.dumps(
+        {"vetorizacao": args.vetorizacao, **VETORIZACOES[args.vetorizacao]},
+        indent=2, ensure_ascii=False,
+    ), encoding="utf-8")
     print(f"  Divisão estratificada: {len(treino)} votos de treino e {len(teste)} de teste.",
           flush=True)
     distribuicao = pd.DataFrame({
@@ -389,7 +430,7 @@ def main():
     print(f"[{total_etapas}/{total_etapas}] Salvando métricas e gráficos comparativos...",
           flush=True)
     tabela = pd.DataFrame.from_dict(resultados, orient="index")
-    for nome in FABRICAS_BASELINES:
+    for nome in ESPECIALISTAS:
         tabela.loc[f"diferenca_stacking_{nome}"] = tabela.loc["stacking"] - tabela.loc[nome]
     tabela.to_csv(args.saida / "metricas.csv", index_label="modelo")
     plotar_metricas(tabela, args.saida)

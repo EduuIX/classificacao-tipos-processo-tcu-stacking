@@ -53,9 +53,9 @@ if [[ -z ${PYTHON_BIN:-} ]]; then
         fi
     fi
 
-    if ! "$PYTHON_BIN" -c 'import kagglehub, matplotlib, numpy, pandas, sklearn' >/dev/null 2>&1; then
+    if ! "$PYTHON_BIN" -c 'import kagglehub, matplotlib, nltk, numpy, pandas, sklearn' >/dev/null 2>&1; then
         echo "Instalando as dependências do Trabalho 2..." >&2
-        if ! instalar kagglehub matplotlib numpy pandas scikit-learn; then
+        if ! instalar kagglehub matplotlib nltk numpy pandas scikit-learn; then
             echo "A instalação falhou. Verifique o erro acima ou indique um Python com as dependências via PYTHON_BIN." >&2
             exit 1
         fi
