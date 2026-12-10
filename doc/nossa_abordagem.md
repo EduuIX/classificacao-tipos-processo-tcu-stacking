@@ -38,7 +38,7 @@ Ao ajustar um pipeline, o vetorizador define o vocabulário e calcula o peso ass
 | Especialista | Representação | Contribuição esperada |
 | --- | --- | --- |
 | MLP | Até 1.000 termos de palavra | Aprende relações não lineares entre os termos com uma camada oculta de 128 unidades. |
-| Complement Naive Bayes | Até 20.000 unigramas e bigramas de palavras | Usa evidências associadas a termos e expressões jurídicas curtas. |
+| Complement Naive Bayes | Até 50.000 unigramas e bigramas de palavras (20.000 na vetorização original) | Usa evidências associadas a termos e expressões jurídicas curtas. |
 | Regressão logística | Até 20.000 n-gramas de 3 a 5 caracteres dentro dos limites de palavras | Usa fragmentos que podem ser compartilhados por flexões, abreviações e variantes de escrita. |
 
 A complementaridade é uma hipótese de projeto. A comparação com cada especialista isolado mede o desempenho do comitê completo frente a cada baseline. Um experimento retirando um especialista de cada vez permitiria investigar sua contribuição dentro do comitê.

@@ -32,10 +32,18 @@ def lotes_textuais(votos, limite=4_000_000):
 
 
 class TfidfGPU:
-    """Aprende um vocabulário global sem materializar todos os n-gramas de uma vez."""
+    """Aprende um vocabulário global sem materializar todos os n-gramas de uma vez.
 
-    def __init__(self, max_features, **opcoes):
+    min_df e max_df seguem o TfidfVectorizer do scikit-learn: int conta votos e
+    float é a proporção dos votos. Eles são aplicados à base inteira, e não a cada
+    lote, por isso não são repassados ao CountVectorizer.
+    """
+
+    def __init__(self, max_features, min_df=1, max_df=1.0, sublinear_tf=False, **opcoes):
         self.max_features = max_features
+        self.min_df = min_df
+        self.max_df = max_df
+        self.sublinear_tf = sublinear_tf
         self.opcoes = opcoes
 
     def fit_transform(self, votos):
@@ -48,9 +56,12 @@ class TfidfGPU:
                 if str(erro).startswith("empty vocabulary"):
                     continue
                 raise
+            presencas = contagens.copy()
+            presencas.data = cp.ones_like(presencas.data)
             frequencia_lote = cudf.DataFrame({
                 "termo": contador.vocabulary_,
                 "frequencia": cp.asarray(contagens.sum(axis=0)).ravel().astype(cp.int64),
+                "documentos": cp.asarray(presencas.sum(axis=0)).ravel().astype(cp.int64),
             })
             if frequencias is None:
                 frequencias = frequencia_lote
@@ -59,10 +70,16 @@ class TfidfGPU:
                                .groupby("termo", as_index=False).sum())
         if frequencias is None:
             raise ValueError("Nenhum termo foi encontrado nos votos de treino.")
+        total = len(votos)
+        minimo = self.min_df if isinstance(self.min_df, int) else self.min_df * total
+        maximo = self.max_df if isinstance(self.max_df, int) else self.max_df * total
+        frequencias = frequencias[frequencias["documentos"].between(minimo, maximo)]
+        if len(frequencias) == 0:
+            raise ValueError("Nenhum termo restou após aplicar min_df e max_df.")
         vocabulario = (frequencias.sort_values(["frequencia", "termo"], ascending=[False, True])
                        .head(self.max_features)["termo"].sort_values().reset_index(drop=True))
         self.contador = CountVectorizer(vocabulary=vocabulario, **self.opcoes)
-        self.tfidf = TfidfTransformer()
+        self.tfidf = TfidfTransformer(sublinear_tf=self.sublinear_tf)
         textos = lotes_textuais(votos)
         contagens = [self.contador.fit_transform(next(textos))]
         contagens.extend(self.contador.transform(lote) for lote in textos)
